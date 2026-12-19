@@ -1,0 +1,7 @@
+set(LLVM_TARGET_DEFINITIONS Passes.td)
+if(TRITON_USE_HPCC)
+    mlir_tablegen(Passes.h.inc -gen-pass-decls --name TritonDistributedToLLVM -DUSE_HPCC)
+else()
+    mlir_tablegen(Passes.h.inc -gen-pass-decls --name TritonDistributedToLLVM)
+endif()
+add_public_tablegen_target(TritonDistributedToLLVMConversionPassIncGen)
