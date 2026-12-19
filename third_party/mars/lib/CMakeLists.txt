@@ -1,0 +1,3 @@
+add_subdirectory(HPCCDialect)
+add_subdirectory(TritonMarsGPUToLLVM)
+add_subdirectory(TritonMarsGPUTransforms)
