@@ -107,6 +107,79 @@ def get_lld_version():
         return 0
 
 
+# ---------------------------------------------------------------------------
+# Compatibility shim: f32 inline-asm patterns -> math-library calls.
+#
+# The htcc toolchain cannot assemble f32 inline-asm patterns: its asm
+# constraint allocator only supports 32-bit integer registers, so kernels
+# using tl.inline_asm_elementwise with float constraints (e.g. "=f,f,f")
+# fail at htc-link with "couldn't allocate output register for constraint
+# 'f'" and surface at load time as "device kernel image is invalid".
+#
+# The known f32 PTX math patterns below have exact equivalents in the SDK
+# math library (hpcc_mathlib.bc, linked via extern_libs['libdevice']) --
+# the same calls the triton libdevice bindings emit on this backend
+# (verified bit-exact against torch references on real hardware). Rewrite
+# the inline-asm call form to the library call; unknown asm patterns are
+# passed through unchanged (they fail in htcc as before, with no behavior
+# regression).
+# ---------------------------------------------------------------------------
+_F32_ASM_COMPAT = {
+    # (asm text, constraints) -> (math-library function, argument types)
+    ("mul.rn.f32 $0, $1, $2;", "=f,f,f"): ("hc_math_func_fmul_rn", "float, float"),
+    ("div.rn.f32 $0, $1, $2;", "=f,f,f"): ("hc_math_func_fdiv_rn", "float, float"),
+    ("rsqrt.approx.f32 $0, $1;", "=f,f"): ("hc_math_func_rsqrtf_fast", "float"),
+}
+
+_F32_ASM_CALL_RE = re.compile(
+    r'call float asm "(?P<asm>[^"]*)", "(?P<constraints>[^"]*)"\((?P<args>[^)]*)\)'
+)
+
+
+def _rewrite_f32_inline_asm(src: str) -> str:
+    """Rewrite supported f32 inline-asm calls to math-library calls."""
+    needed = []
+
+    def _sub(m):
+        entry = _F32_ASM_COMPAT.get((m.group("asm"), m.group("constraints")))
+        if entry is None:
+            return m.group(0)
+        name, argtypes = entry
+        needed.append((name, argtypes))
+        return "call float @{}({})".format(name, m.group("args"))
+
+    out = _F32_ASM_CALL_RE.sub(_sub, src)
+    if needed:
+        # llvm-link verifies the input module: a call to a not-yet-declared
+        # function fails as "use of undefined value". Emit declarations so the
+        # extern-lib link (which runs right after this) can resolve them.
+        decls = []
+        for name, argtypes in needed:
+            if re.search(r"\b(?:declare|define)\b[^\n]*@" + re.escape(name) + r"\b", out):
+                continue
+            if any(d[0] == name for d in decls):
+                continue
+            decls.append((name, "declare float @{}({})".format(name, argtypes)))
+        if decls:
+            lines = out.splitlines(keepends=True)
+            insert_at = None
+            for i, line in enumerate(lines):
+                if line.startswith("declare "):
+                    insert_at = i + 1
+            if insert_at is None:
+                for i, line in enumerate(lines):
+                    if line.startswith("define "):
+                        insert_at = i
+                        break
+            block = "".join(d[1] + "\n" for d in decls)
+            if insert_at is None:
+                out = out + block
+            else:
+                lines.insert(insert_at, block)
+                out = "".join(lines)
+    return out
+
+
 @dataclass(frozen=True)
 class HPCCOptions:
     num_warps: int = 4
@@ -374,6 +447,11 @@ class HPCCBackend(BaseBackend):
         opted_mlir = mars.mlir_opt(src, mlir_opt_path)
         mlir_translate_path = knobs.mars.mlir_translate_path
         llir = mars.translate_mlir_to_llir(opted_mlir, mlir_translate_path)
+        # htcc cannot assemble f32 inline-asm patterns; rewrite the known ones
+        # to math-library calls (with declarations) BEFORE extern-lib linking,
+        # so the link pulls in the referenced definitions -- same shape as the
+        # libdevice path produces.
+        llir = _rewrite_f32_inline_asm(llir)
         if options.extern_libs:
             paths = [path for (name, path) in options.extern_libs]
             hpcc_path = os.environ.get('HPCC_PATH') or knobs.mars.hpcc_path
