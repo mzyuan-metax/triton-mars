@@ -50,6 +50,14 @@
 栈上做广度功能套件 **16/16 maxdiff=0.0**（elementwise fp16/bf16/fp32、row 归约、
 `tl.dot` matmul fp16/bf16 × 3 shape、softmax、atomic add、num_warps 1/2/4/8 matmul）。
 
+## 功能测试闭环与 runner 记录（2026-12-25，§5A；AGENTS 承载不写入 README）
+
+| 日期 | 场景 | 结论 | 说明与处理 |
+|---|---|---|---|
+| 2026-12-25 | 一键 runner 入库 + 真机终验 | **ALL PASS** | `bash mars/tests/run_all.sh`（flock + env 探针 GPUTarget("hpcc",80,64) + vector-add max\|diff\|=0.0 + sum-reduction rel 8.8e-08；fa-venv 3.6.0+mars wheel）；**bring-up 坑入档**：`@triton.jit` 不能从 stdin 定义（inspect 源码内省）→ kernel 必须落盘 .py 文件执行；heredoc 包装陷阱清理 |
+| 2026-12-25 | 四态清单新增 | 在位 | `mars/reports/ops-coverage.md`（实证面 6/6=100%；fp8/int8 dot ⏳ 不计分母）；README 中英双版十节；README 红线修复（Mars 版本行移本文件） |
+| 2026-12-25 | 分支拓扑核对 | 在位 | origin/main = 3.9 线（ab701d2 port + 3c09394 f32 fix）；本地旧孤儿提交 2a7f8bc（3.6 线快照）保留为 `legacy-3.6-port` 本地分支不推送；真机仅 3.6 wheel 在位 → 门禁以 3.6 wheel 实证，main(3.9) 线真机复跑待 3.9 venv（既有 3.9 线 AGENTS 验证表在案） |
+
 ## 已知限制/边界
 
 - pyhtshmem 绑定构建需 CUDA 工具链（源码已迁移，环境 blocker；核心编译路径不受影响）。
