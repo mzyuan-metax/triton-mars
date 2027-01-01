@@ -2,65 +2,117 @@
 
 [English](README.md)
 
-## 概述
+## 1. 概述
 
-**Triton** 是开源 GPU 编程语言与编译器：以 Python DSL 编写 GPU kernel，经编译器 lowering 为设备二进制。本仓是 Triton 的 **Mars HTHPCC（hpcc）源码移植版**：上游 Triton 源码 + 第一方 `mars` codegen 后端（`third_party/mars/`），完成到 hpcc 工具链（`htcc` 编译器 + `cu-bridge` CUDA 兼容层）的适配，并已在真实 Mars GPU 上完成编译与功能验证。
+1. Triton 是开源 GPU 编程语言与编译器：GPU kernel 以 Python DSL 编写，经编译器
+   lowering 为设备二进制。
+2. 本仓库是 Triton 的 **Mars HTHPCC（hpcc）源码移植版**：上游 Triton 源码 +
+   第一方 `mars` codegen 后端（`third_party/mars/`），适配到 hpcc 工具链
+   （`htcc` 编译器 + `cu-bridge` CUDA 兼容层），并已在真实 Mars GPU 上完成
+   编译与功能验证。
 
 > 上游源：[triton-lang/triton](https://github.com/triton-lang/triton)（MIT）。
 > 版本线与发布标识（含 SDK 版本）见 [AGENTS.md](AGENTS.md) 与 tags。
 
-## 特性
+### 版本
+
+| 分支 | 版本 | 要点 |
+|---|---|---|
+| `main` | 3.9.0 线 | 全源码 mars 后端；自 pin LLVM（b010a18d）；f32 内联汇编 mathlib 重写 |
+| `3.6`（历史 tag 线） | 3.6.0 线 | LLVM_SYSPATH 指向 mars_llvm 开发包；sglang 广度套件 16/16 |
+
+## 2. 特性
 
 **支持**：
-- 第一方 `mars` codegen 后端：Triton 程序经 HPCC 方言 lowering、`htcc` 编译为 Mars GPU 可执行二进制；
-- 真卡验证覆盖 fp16/bf16/fp32 的 elementwise、行归约（`tl.sum`）、`tl.dot` matmul（含 MMA 与 perm 布局路径）、softmax、atomic add、多 num_warps matmul；
-- 当前线使用 Triton 自 pin 的 LLVM，HPCC 方言 TableGen 定义自包含（无需补丁版 MLIR）；
-- SDK 工具（`htcc` / `mlir-translate` / `mlir-opt`）以子进程文本交接使用，无 ABI 混杂；
-- 支撑 sglang-mars 栈的广度功能套件（真卡通过）。
+- 第一方 `mars` codegen 后端：ttir→ttgir→MLIR→LLVM IR→`htcc`→hcfatbin
+  编译链；`hc_runtime` 驱动负责 kernel 启动
+- `3.6` 线：HPCC 语言扩展（`hctle`，可选/带守卫）与 pyhtshmem 绑定
+  （`main` 线不含）
+- f32 内联汇编兼容：已知 PTX f32 模式在 llir 链接前重写为 SDK 数学库调用
+  （`hc_math_func_*`）（与 torch 逐位一致）
+- 全源码构建：Triton 核心与 mars 后端 C++（`third_party/mars/`）针对
+  LLVM/MLIR 开发包从源码编出 `libtriton.so`；无预编译核心依赖
 
-**不支持 / 已知限制**：
-- fp8 等量化 dtype 的 dot 路径未在 mars 后端专项验证（未实测；本包是编译器，量化 kernel 取决于用户 Triton 程序与后端 lowering 支持）；
-- pyhtshmem 绑定构建需 CUDA 工具链（环境 blocker，核心编译路径不受影响）；
-- hctle/TLE 可选特性未移植（条件导入守卫，基础路径不依赖）；
-- `triton_dist` Python 层仅改名对齐，未逐文件对齐最新内部态。
+**不支持 / 已知限制**（见 AGENTS.md）：
+- pyhtshmem 绑定构建需 CUDA 工具链（环境 blocker；核心编译路径不受影响）
+- fp8/int8 dot 路径未在 mars 后端专项验证（如实标注为未实测）
+- `triton_dist` Python 层已改名对齐，但未逐文件同步
 
-**分支与版本特性**：
+## 3. 功能
 
-| 分支 | 版本 | 特性要点 |
-|---|---|---|
-| `main` | 3.9.0 | 当前线：Triton 自 pin LLVM、HPCC 方言自包含；mars 后端全源码 |
-| `3.6` | 3.6.0 | 历史版本线：`LLVM_SYSPATH` 指向另行提供的 LLVM/MLIR 开发包 |
+核心能力：
 
-## 编译
+1. 面向 Mars GPU 的 Triton kernel 编译（经 htcc JIT）
+2. 经 hc_runtime 的运行时启动
+3. mathlib extern 链接
 
-前置条件：HPCC SDK（`htcc` 等以子进程方式调用）+ LLVM/MLIR 开发包 + CMake/Ninja（当前线用 Triton 自 pin LLVM；`3.6` 线需另行提供开发包）。
+**测试覆盖**（真机验证；四态清单见 [mars/reports/](mars/reports/)，可用
+[mars/tests/run_all.sh](mars/tests/run_all.sh) 复现）：
+
+- 算子/kernel（门禁探测面）：vector-add **max|diff|=0.0** 与 sum-reduction
+  **rel < 1e-5** 于 2026-12-25 复跑；另有既往真机实证：matmul
+  fp16/fp32/perm-MMA 与 f32 内联汇编三模式（逐位一致）→ 验证面
+  **6/6 = 100%**；fp8/int8 dot ⏳（不计入分母）。
+
+## 4. 提示词
+
+```text
+Port Triton to Mars HTHPCC.
+Build: cmake -B build -DLLVM_SYSPATH=<llvm-dev> -DTRITON_CODEGEN_BACKENDS="nvidia;amd;mars"
+Verify: bash mars/tests/run_all.sh  (kernel gate: vector-add / sum-reduction)
+```
+
+完整提示词与约束：[AGENTS.md](AGENTS.md)。
+
+## 5. 编译
 
 ```bash
-cmake -B build -DLLVM_SYSPATH=<LLVM/MLIR 开发包路径> \
-  -DTRITON_CODEGEN_BACKENDS="nvidia;amd;mars" -DTRITON_BUILD_UT=OFF
+cmake -B build -DLLVM_SYSPATH=<llvm-dev-pkg> -DTRITON_CODEGEN_BACKENDS="nvidia;amd;mars" \
+  -DTRITON_BUILD_UT=OFF -DTRITON_CACHE_PATH=<cache>
 ninja -C build
 ```
 
-完整构建环境、依赖与实机注意事项（含产物安装路径、长构建建议、编译坑）见 [AGENTS.md](AGENTS.md)。
+细节（离线长构建纪律、htcc 踩坑）：[AGENTS.md](AGENTS.md)。
 
-## 验证
+## 6. 验证
 
 ```bash
-pytest python/test/unit -s --tb=short   # GPU 功能用例（需 Mars GPU）
+bash mars/tests/run_all.sh
 ```
 
-测试条件：Mars GPU 真卡。kernel 功能对拍全部通过：vector-add、归约、matmul（fp16/fp32、ieee/tf32、opt-MMA perm）、softmax、atomic 路径与参考实现在精度内一致（逐项实测数据见 [AGENTS.md](AGENTS.md)）；lit 编译器用例可本地运行。
+kernel 须先落盘为真实 .py 文件（triton 经 `inspect` 内省源码；stdin 定义的
+@jit kernel 会失败）。
 
-## 运行
+## 7. 运行（Demo）
 
-- 使用形态：以 Triton Python DSL 编写 kernel，JIT 经 mars 后端编译为 Mars GPU 可执行代码（`libtriton.so` 随包分发，安装路径见 AGENTS.md）。
-- 已验证 kernel 形态：vector-add、`tl.sum` 归约、`tl.dot` matmul（fp16/bf16/fp32，含 MMA 与 perm 布局）、softmax、atomic add（逐项数据见 AGENTS.md）。
-- 算子性能：未开展专项基准（如实标注）。
+```python
+import torch, triton, triton.language as tl   # kernel 须落盘 .py 文件
+@triton.jit
+def add_k(x, y, o, n, BLOCK: tl.constexpr):
+    offs = tl.program_id(0) * BLOCK + tl.arange(0, BLOCK)
+    m = offs < n
+    tl.store(o + offs, tl.load(x + offs, mask=m) + tl.load(y + offs, mask=m), mask=m)
+```
 
-## Release 情况
+## 8. Requirements
 
-各版本以 tag 发布（源码发布，不附预编译 wheel）；见 [Releases](../../releases) 页。
-许可与引用：见 [LICENSE](LICENSE)（MIT）；若对您的研究有帮助，请引用原始工作（引用信息见上游仓库）。
+- 硬件：Mars GPU（真卡验证机）
+- 软件门槛：HTHPCC SDK ≥ 3.10.2.6（htcc + hc_runtime + hpcc_kernellib.bc）；
+  Python 3.12；Mars torch 2.13 线
+- 关键依赖：
+
+| 依赖 | 版本 | 说明 |
+|---|---|---|
+| LLVM/MLIR 开发包 | 3.6 线：mars_llvm；3.9 线：自 pin b010a18d | 经 LLVM_SYSPATH 提供 |
+| Mars torch | 2.13 线 | 运行时（JIT + kernel 验证） |
+
+依赖文件：[AGENTS.md](AGENTS.md)（构建环境节）。
+
+## 9. Release 情况
+
+- 按 tag 发布（源码发布，不附预编译 wheel 附件）；见
+  [Releases](../../releases) 页。
+- 许可：MIT（上游 Triton）。
 
 ## Disclaimer / 免责声明
 

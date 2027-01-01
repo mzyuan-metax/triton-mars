@@ -1,16 +1,16 @@
-[中文版](README_CN.md)
-
 # triton-mars
+
+[中文版](README_CN.md)
 
 ## 1. Overview
 
-Triton is an open-source GPU programming language and compiler: GPU kernels
-are written in a Python DSL and lowered by the compiler to device binaries.
-This repository is the **Mars HTHPCC (hpcc) source port** of Triton: upstream
-Triton source plus a first-party `mars` codegen backend (`third_party/mars/`),
-adapted to the hpcc toolchain (`htcc` compiler + `cu-bridge` CUDA compatibility
-layer), with compilation and functional verification completed on real Mars
-GPU hardware.
+1. Triton is an open-source GPU programming language and compiler: GPU kernels
+   are written in a Python DSL and lowered by the compiler to device binaries.
+2. This repository is the **Mars HTHPCC (hpcc) source port** of Triton:
+   upstream Triton source plus a first-party `mars` codegen backend
+   (`third_party/mars/`), adapted to the hpcc toolchain (`htcc` compiler +
+   `cu-bridge` CUDA compatibility layer), with compilation and functional
+   verification completed on real Mars GPU hardware.
 
 > Upstream source: [triton-lang/triton](https://github.com/triton-lang/triton) (MIT).
 > Version line and release identifiers (incl. SDK version) live in
@@ -28,12 +28,13 @@ GPU hardware.
 **Supported**:
 - First-party `mars` codegen backend: ttir→ttgir→MLIR→LLVM IR→`htcc`→hcfatbin
   compilation chain; `hc_runtime` driver for kernel launch
-- HPCC language extensions (`hctle` optional, guarded) and pyhtshmem bindings
+- `3.6` line: HPCC language extensions (`hctle`, optional/guarded) and
+  pyhtshmem bindings (not on the `main` line)
 - f32 inline-asm compatibility: known PTX f32 patterns rewritten to SDK mathlib
   calls (`hc_math_func_*`) before llir linking (bit-exact vs torch)
-- Precompiled-core distribution model: `libtriton.so` / `mlir-opt` shipped via
-  GitHub Release (htcore lowering C++ source not public); adaptation layer is
-  fully source in this repo
+- Full-source build: the Triton core and the mars backend C++
+  (`third_party/mars/`) build from source into `libtriton.so` against the
+  LLVM/MLIR dev package; no precompiled-core dependency
 
 **Not supported / known limitations** (AGENTS.md):
 - pyhtshmem binding build needs a CUDA toolchain (environment blocker; core
@@ -44,8 +45,11 @@ GPU hardware.
 
 ## 3. Functionality
 
-Core capabilities: Triton kernel compilation for Mars GPUs (JIT via htcc),
-runtime launch via hc_runtime, mathlib extern linking.
+Core capabilities:
+
+1. Triton kernel compilation for Mars GPUs (JIT via htcc)
+2. Runtime launch via hc_runtime
+3. mathlib extern linking
 
 **Test coverage** (real-machine verified; four-state list in
 [mars/reports/](mars/reports/), reproducible via
@@ -56,8 +60,6 @@ runtime launch via hc_runtime, mathlib extern linking.
   evidence: matmul fp16/fp32/perm-MMA and f32 inline-asm trio (bit-exact) →
   **6/6 = 100%** of the verified surface; fp8/int8 dot ⏳ (excluded from
   denominator).
-- CLI / service API / Web UI: not applicable (compiler library; no service
-  surface of its own).
 
 ## 4. Prompt
 
@@ -109,14 +111,14 @@ def add_k(x, y, o, n, BLOCK: tl.constexpr):
 | Dependency | Version | Notes |
 |---|---|---|
 | LLVM/MLIR dev package | 3.6 line: mars_llvm; 3.9 line: self-pinned b010a18d | via LLVM_SYSPATH |
-| precompiled core | Release assets | libtriton.so / mlir-opt / pyhpcc / mathlib.bc |
+| Mars torch | 2.13 line | runtime (JIT + kernel verification) |
 
 Dependency file: [AGENTS.md](AGENTS.md) (build environment section).
 
 ## 9. Release
 
-- Tags `v3.6.0` / `v3.9.0` + GitHub Release (precompiled-core assets);
-  Releases page: https://github.com/mzyuan-metax/triton-mars/releases
+- Released per tag (source releases, no prebuilt wheel assets); see the
+  [Releases](../../releases) page.
 - License: MIT (upstream Triton).
 
 ## Disclaimer
